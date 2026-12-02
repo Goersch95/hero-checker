@@ -591,7 +591,6 @@ table.zinfo td:first-child { width:96px; font-weight:600; color:var(--lt-ink-dim
         <div class="toggles">
           <label><input type="checkbox" id="show-nav" checked> Navigation</label>
           <label><input type="checkbox" id="show-focus" checked> Sicherheitszonen</label>
-          <label><input type="checkbox" id="show-focal" checked> Fokuspunkt</label>
         </div>
       </div>
       <div id="canvas-outer">
@@ -662,13 +661,12 @@ table.zinfo td:first-child { width:96px; font-weight:600; color:var(--lt-ink-dim
           <div style="color:#555;font-size:12px">oder Button rechts verwenden</div>
         </div>
       </div>
-      <div class="ruler"><span>300</span><span>1110</span><span>1920 (Mitte)</span><span>2730</span><span>3540</span></div>
+      <div class="ruler"><span>41</span><span>851</span><span>1661</span><span>2471</span><span>3281</span></div>
       <div class="canvas-hint">Ziehen: Bild verschieben · Scrollrad: Zoom · Crops immer mittig (c_fill) · Ansicht zeigt bereits den Plattform-Crop 3:2 → 16:9, Export bleibt volles 16:9</div>
       <div class="zone-legend">
         <span><i style="background:#C6294B"></i>Crop-Zone · 270&nbsp;px oben/unten</span>
         <span><i style="background:#158A55"></i>Art Safe Area</span>
         <span><i style="background:#C56A00"></i>UI-Bereich (Plattform)</span>
-        <span><i style="background:#e63030"></i>Fokuspunkt · im Export immer zentriert, verschiebt sich nur in der Anzeige</span>
       </div>
     </div>
 
@@ -1150,16 +1148,17 @@ const UI_AREA      = {x:1113, y:1600, w:1613, h:290};  // von der Plattform rese
 // (positiv = Bild wandert in der Vorschau nach rechts, passend zur realen Ausspielung)
 // dzoom/oy: aus echten Device-Screenshots vermessen (Cap-Logo, Pupille, Wagen-Rad-
 // Landmarken gegen das Originalbild abgeglichen) - siehe Commit-Message für Details.
-// TV und Wide Hero (beide ≥1440px Viewport-Breite): ox kommt jetzt von der neuen
+// TV und Wide Hero (beide ≥1440px Viewport-Breite): ox kommt von der neuen
 // Fokuspunkt-Shift-Spec (focalShiftFrac, Plateau 8%) - ersetzt bei TV die alte,
 // grob geschätzte Screenshot-Kalibrierung, bei Wide Hero den alten Platzhalter.
-// Tablet/Web Mobile/iOS nativ liegen alle ≤1024px → Shift-Formel ergibt 0%,
-// ihre bestehende (screenshot-kalibrierte) ox bleibt darum unverändert.
+// Tablet/Web Mobile/iOS nativ liegen alle ≤1024px → Shift-Formel ergibt 0%, bleiben
+// also zentriert (ox:0) statt den alten, davon unabhängigen Screenshot-ox-Wert zu
+// behalten - die Shift-Spec ist jetzt die alleinige Quelle für horizontalen Versatz.
 const DEVS=[
   {w:1920,h:1080,id:'tv-bg',  s:.5,ox:FOCAL_SHIFT_MAX,oy:.033,dzoom:1.212,color:'rgba(255,100,50,.8)', label:'1920×1080'},
   {w:768, h:500, id:'tab-bg', s:.5,ox:0,   color:'rgba(0,200,255,.8)',  label:'768×500'},
-  {w:430, h:669, id:'wmob-bg',s:.5,ox:.086,oy:.027,dzoom:1.198,color:'rgba(200,100,255,.8)',label:'430×669'},
-  {w:440, h:759, id:'mob-bg', s:.5,ox:.064,oy:.001,dzoom:1.012,color:'rgba(255,150,60,.8)', label:'440×759'},
+  {w:430, h:669, id:'wmob-bg',s:.5,ox:0,oy:.027,dzoom:1.198,color:'rgba(200,100,255,.8)',label:'430×669'},
+  {w:440, h:759, id:'mob-bg', s:.5,ox:0,oy:.001,dzoom:1.012,color:'rgba(255,150,60,.8)', label:'440×759'},
   {w:2000,h:825, id:'wide-bg',s:.4,ox:FOCAL_SHIFT_MAX, color:'rgba(80,210,80,.8)',  label:'2000×825'},
 ];
 
@@ -1247,66 +1246,16 @@ function drawSafeZones(targetCtx, s){
 // mittig, "Gravity center" - unabhängig davon, wie der Nutzer selbst innerhalb
 // des 16:9-Rahmens positioniert hat). Von renderCanvas() UND drawExpandOverlay()
 // verwendet, damit beide exakt dieselbe reale Bildposition zeigen.
+// rx bekommt zusätzlich den Fokuspunkt-Shift für große Devices (FOCAL_SHIFT_MAX,
+// siehe oben) direkt aufaddiert, da diese Haupt-Canvas den Web-Header auf einem
+// großen Viewport darstellt (≥1440px) - der Export bleibt davon unberührt
+// (buildExportResult() nutzt immer die rohen posX/zoom, nie diese Transformation).
 function platformTransform(){
   return {
     rz: zoom / PLATFORM_CROP_SCALE,
-    rx: CW/2 - (CW/2 - posX) / PLATFORM_CROP_SCALE,
+    rx: CW/2 - (CW/2 - posX) / PLATFORM_CROP_SCALE + FOCAL_SHIFT_MAX*CW,
     ry: CH/2 - (CH/2 - posY) / PLATFORM_CROP_SCALE,
   };
-}
-
-// Fokuspunkt-Marker: zeigt, wo der (immer zentrierte) Fokuspunkt in der
-// Vorschau tatsächlich erscheint. Zwei Punkte, weil es zwei unterschiedliche
-// Wahrheiten sind: Export/Mobile (immer exakt Canvas-Mitte) und großes Device
-// (≥1440px Viewport, +8% nach rechts, siehe focalShiftFrac). Verbindungslinie
-// macht den Zusammenhang sichtbar statt zwei unabhängige Punkte zu zeigen.
-function drawFocalMarker(targetCtx, s){
-  const cx=(CW/2)*s, cy=(CH/2)*s;
-  const sx=(CW/2 + FOCAL_SHIFT_MAX*CW)*s;
-  targetCtx.save();
-
-  targetCtx.strokeStyle='rgba(255,255,255,.6)';
-  targetCtx.lineWidth=1.5;
-  targetCtx.setLineDash([5,4]);
-  targetCtx.beginPath();
-  targetCtx.moveTo(cx,cy); targetCtx.lineTo(sx,cy);
-  targetCtx.stroke();
-  targetCtx.setLineDash([]);
-
-  const dot=(x,y,r,alpha)=>{
-    targetCtx.beginPath();
-    targetCtx.arc(x,y,r,0,Math.PI*2);
-    targetCtx.fillStyle=`rgba(15,16,20,${alpha})`;
-    targetCtx.fill();
-    targetCtx.lineWidth=2.5;
-    targetCtx.strokeStyle='#fff';
-    targetCtx.stroke();
-    targetCtx.beginPath();
-    targetCtx.arc(x,y,r*0.3,0,Math.PI*2);
-    targetCtx.fillStyle='#e63030';
-    targetCtx.fill();
-  };
-
-  // Großes-Device-Position (sekundär)
-  dot(sx,cy,9,.5);
-  targetCtx.font='600 11px system-ui,sans-serif';
-  targetCtx.fillStyle='rgba(255,255,255,.9)';
-  const nearRight = sx > CW*s - 170;
-  targetCtx.textAlign = nearRight ? 'right':'left';
-  targetCtx.fillText('Ab 1440px Viewport: +8%', sx+(nearRight?-14:14), cy+23);
-
-  // Haupt-Fokuspunkt: Export & Mobile, immer exakt mittig
-  targetCtx.strokeStyle='rgba(255,70,70,.55)';
-  targetCtx.lineWidth=1;
-  targetCtx.beginPath();
-  targetCtx.moveTo(0,cy); targetCtx.lineTo(CW*s,cy);
-  targetCtx.moveTo(cx,0); targetCtx.lineTo(cx,CH*s);
-  targetCtx.stroke();
-  dot(cx,cy,15,.35);
-  targetCtx.textAlign='left';
-  targetCtx.fillText('Fokuspunkt · Export & Mobile', cx+22, cy-18);
-
-  targetCtx.restore();
 }
 
 function renderCanvas() {
@@ -1319,8 +1268,6 @@ function renderCanvas() {
   drawExpandOverlay();
   const sf=document.getElementById('show-focus');
   if(sf&&sf.checked) drawSafeZones(ctx, S);
-  const sfo=document.getElementById('show-focal');
-  if(img && sfo && sfo.checked) drawFocalMarker(ctx, S);
 }
 
 // Die Device-Preview-Kacheln sind eigene <img>-Elemente, deren src nicht automatisch
@@ -1665,7 +1612,10 @@ outer.addEventListener('wheel',e=>{
   const r=canvas.getBoundingClientRect();
   // Maus-Bildschirmposition zurück in rohe Canvas-Koordinaten umrechnen -
   // Umkehrung von platformTransform (zentriert auf CW/2, CH/2, nicht auf 0,0).
-  const mx=CW/2+((e.clientX-r.left)-CW*S/2)*PLATFORM_CROP_SCALE/S;
+  // Das zusätzliche "- FOCAL_SHIFT_MAX*CW*PLATFORM_CROP_SCALE" bei mx gleicht den
+  // konstanten Fokuspunkt-Shift aus rx wieder aus, sonst würde der Zoom-Fixpunkt
+  // (die Bildstelle unter dem Mauszeiger) beim Scrollen seitlich wegwandern.
+  const mx=CW/2+((e.clientX-r.left)-CW*S/2)*PLATFORM_CROP_SCALE/S - FOCAL_SHIFT_MAX*CW*PLATFORM_CROP_SCALE;
   const my=CH/2+((e.clientY-r.top )-CH*S/2)*PLATFORM_CROP_SCALE/S;
   const prev=zoom;
   zoom=Math.max(zoomFloor(),Math.min(10,zoom*(e.deltaY<0?1.05:.95)));
@@ -1727,7 +1677,6 @@ function loadFile(file){
 }
 
 document.getElementById('show-focus').addEventListener('change',()=>renderCanvas());
-document.getElementById('show-focal').addEventListener('change',()=>renderCanvas());
 document.getElementById('show-nav').addEventListener('change',function(){
   if(!img) return;
   document.getElementById('desk-nav').style.display=this.checked?'block':'none';
