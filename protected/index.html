@@ -559,6 +559,7 @@ table.zinfo td:first-child { width:96px; font-weight:600; color:var(--lt-ink-dim
         <div class="toggles">
           <label><input type="checkbox" id="show-nav" checked> Navigation</label>
           <label><input type="checkbox" id="show-focus" checked> Sicherheitszonen</label>
+          <label><input type="checkbox" id="show-focal" checked> Fokuspunkt</label>
         </div>
       </div>
       <div id="canvas-outer">
@@ -635,6 +636,7 @@ table.zinfo td:first-child { width:96px; font-weight:600; color:var(--lt-ink-dim
         <span><i style="background:#C6294B"></i>Crop-Zone · 270&nbsp;px oben/unten</span>
         <span><i style="background:#158A55"></i>Art Safe Area</span>
         <span><i style="background:#C56A00"></i>UI-Bereich (Plattform)</span>
+        <span><i style="background:#e63030"></i>Fokuspunkt · im Export immer zentriert, verschiebt sich nur in der Anzeige</span>
       </div>
     </div>
 
@@ -1067,6 +1069,22 @@ table.zinfo td:first-child { width:96px; font-weight:600; color:var(--lt-ink-dim
 const CW=3840, CH=2160;
 let S=.25; // Anzeige-Skalierung; wird von resizeStage() an die verfügbare Breite angepasst
 
+// Fokuspunkt-Shift (neue Plattform-Spec, Breakpoint-Tabelle vom Dev-Team):
+// Der Fokuspunkt liegt im EXPORT immer exakt auf der Canvas-Mitte (siehe
+// buildExportResult() - der Export-Ausschnitt ist immer das volle [0,CW]×[0,CH]
+// Fenster, unabhängig von diesem Shift). In den Visualisierungen wandert er
+// aber je nach Viewport-Breite nach rechts: bis 1024px bleibt er mittig, von
+// 1024-1440px linear (als absoluter Pixel-Versatz) ansteigend, ab 1440px
+// Plateau bei 8% der Viewport-Breite (bleibt auch bei 1920/2560px bei 8%).
+const FOCAL_SHIFT_MAX = 0.08;
+function focalShiftFrac(viewportPx){
+  if(viewportPx<=1024) return 0;
+  if(viewportPx>=1440) return FOCAL_SHIFT_MAX;
+  const pxAt1440 = FOCAL_SHIFT_MAX*1440;
+  const px = (viewportPx-1024)/(1440-1024)*pxAt1440;
+  return px/viewportPx;
+}
+
 // UBA-Sicherheitszonen (aus der offiziellen 3840×2160 PSD-Vorlage, Pixel-exakt)
 const CROP_TOP    = {x:0,    y:0,    w:3840, h:270};  // immer kappungsgefährdet
 const CROP_BOTTOM = {x:0,    y:1890, w:3840, h:270};  // immer kappungsgefährdet
@@ -1078,13 +1096,17 @@ const UI_AREA      = {x:1113, y:1600, w:1613, h:290};  // von der Plattform rese
 // (positiv = Bild wandert in der Vorschau nach rechts, passend zur realen Ausspielung)
 // dzoom/oy: aus echten Device-Screenshots vermessen (Cap-Logo, Pupille, Wagen-Rad-
 // Landmarken gegen das Originalbild abgeglichen) - siehe Commit-Message für Details.
-// Tablet und Wide Hero: kein Referenz-Screenshot vorhanden, unverändert gelassen.
+// TV und Wide Hero (beide ≥1440px Viewport-Breite): ox kommt jetzt von der neuen
+// Fokuspunkt-Shift-Spec (focalShiftFrac, Plateau 8%) - ersetzt bei TV die alte,
+// grob geschätzte Screenshot-Kalibrierung, bei Wide Hero den alten Platzhalter.
+// Tablet/Web Mobile/iOS nativ liegen alle ≤1024px → Shift-Formel ergibt 0%,
+// ihre bestehende (screenshot-kalibrierte) ox bleibt darum unverändert.
 const DEVS=[
-  {w:1920,h:1080,id:'tv-bg',  s:.5,ox:-.064,oy:.033,dzoom:1.212,color:'rgba(255,100,50,.8)', label:'1920×1080'},
+  {w:1920,h:1080,id:'tv-bg',  s:.5,ox:FOCAL_SHIFT_MAX,oy:.033,dzoom:1.212,color:'rgba(255,100,50,.8)', label:'1920×1080'},
   {w:768, h:500, id:'tab-bg', s:.5,ox:0,   color:'rgba(0,200,255,.8)',  label:'768×500'},
   {w:430, h:669, id:'wmob-bg',s:.5,ox:.086,oy:.027,dzoom:1.198,color:'rgba(200,100,255,.8)',label:'430×669'},
   {w:440, h:759, id:'mob-bg', s:.5,ox:.064,oy:.001,dzoom:1.012,color:'rgba(255,150,60,.8)', label:'440×759'},
-  {w:2000,h:825, id:'wide-bg',s:.4,ox:.04, color:'rgba(80,210,80,.8)',  label:'2000×825'},
+  {w:2000,h:825, id:'wide-bg',s:.4,ox:FOCAL_SHIFT_MAX, color:'rgba(80,210,80,.8)',  label:'2000×825'},
 ];
 
 let img=null, imgUrl=null;
@@ -1111,6 +1133,60 @@ function platformTransform(){
     rx: CW/2 - (CW/2 - posX) / PLATFORM_CROP_SCALE,
     ry: CH/2 - (CH/2 - posY) / PLATFORM_CROP_SCALE,
   };
+}
+
+// Fokuspunkt-Marker: zeigt, wo der (immer zentrierte) Fokuspunkt in der
+// Vorschau tatsächlich erscheint. Zwei Punkte, weil es zwei unterschiedliche
+// Wahrheiten sind: Export/Mobile (immer exakt Canvas-Mitte) und großes Device
+// (≥1440px Viewport, +8% nach rechts, siehe focalShiftFrac). Verbindungslinie
+// macht den Zusammenhang sichtbar statt zwei unabhängige Punkte zu zeigen.
+function drawFocalMarker(targetCtx, s){
+  const cx=(CW/2)*s, cy=(CH/2)*s;
+  const sx=(CW/2 + FOCAL_SHIFT_MAX*CW)*s;
+  targetCtx.save();
+
+  targetCtx.strokeStyle='rgba(255,255,255,.6)';
+  targetCtx.lineWidth=1.5;
+  targetCtx.setLineDash([5,4]);
+  targetCtx.beginPath();
+  targetCtx.moveTo(cx,cy); targetCtx.lineTo(sx,cy);
+  targetCtx.stroke();
+  targetCtx.setLineDash([]);
+
+  const dot=(x,y,r,alpha)=>{
+    targetCtx.beginPath();
+    targetCtx.arc(x,y,r,0,Math.PI*2);
+    targetCtx.fillStyle=`rgba(15,16,20,${alpha})`;
+    targetCtx.fill();
+    targetCtx.lineWidth=2.5;
+    targetCtx.strokeStyle='#fff';
+    targetCtx.stroke();
+    targetCtx.beginPath();
+    targetCtx.arc(x,y,r*0.3,0,Math.PI*2);
+    targetCtx.fillStyle='#e63030';
+    targetCtx.fill();
+  };
+
+  // Großes-Device-Position (sekundär)
+  dot(sx,cy,9,.5);
+  targetCtx.font='600 11px system-ui,sans-serif';
+  targetCtx.fillStyle='rgba(255,255,255,.9)';
+  const nearRight = sx > CW*s - 170;
+  targetCtx.textAlign = nearRight ? 'right':'left';
+  targetCtx.fillText('Ab 1440px Viewport: +8%', sx+(nearRight?-14:14), cy+23);
+
+  // Haupt-Fokuspunkt: Export & Mobile, immer exakt mittig
+  targetCtx.strokeStyle='rgba(255,70,70,.55)';
+  targetCtx.lineWidth=1;
+  targetCtx.beginPath();
+  targetCtx.moveTo(0,cy); targetCtx.lineTo(CW*s,cy);
+  targetCtx.moveTo(cx,0); targetCtx.lineTo(cx,CH*s);
+  targetCtx.stroke();
+  dot(cx,cy,15,.35);
+  targetCtx.textAlign='left';
+  targetCtx.fillText('Fokuspunkt · Export & Mobile', cx+22, cy-18);
+
+  targetCtx.restore();
 }
 
 function renderCanvas() {
@@ -1179,6 +1255,8 @@ function renderCanvas() {
     }
     ctx.restore();
   }
+  const sfo=document.getElementById('show-focal');
+  if(img && sfo && sfo.checked) drawFocalMarker(ctx, S);
 }
 
 function renderDevices() {
@@ -1352,6 +1430,7 @@ function loadFile(file){
 }
 
 document.getElementById('show-focus').addEventListener('change',()=>renderCanvas());
+document.getElementById('show-focal').addEventListener('change',()=>renderCanvas());
 document.getElementById('show-nav').addEventListener('change',function(){
   if(!img) return;
   document.getElementById('desk-nav').style.display=this.checked?'block':'none';
